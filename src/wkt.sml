@@ -16,8 +16,8 @@ struct
    *
    * `Real.toString` is not byte-identical across compilers, so format every
    * coordinate ourselves. Integral values print without a fraction; otherwise
-   * print the shortest fixed-decimal string (1..15 places) that recovers the
-   * value, with trailing zeros trimmed. Negatives use ASCII '-'.
+   * print the shortest fixed-decimal string that recovers the value, with
+   * trailing zeros trimmed. Negatives use ASCII '-'.
    * ====================================================================== *)
 
   (* Trim trailing zeros (and a dangling '.') from a fixed-decimal string with
@@ -39,6 +39,31 @@ struct
       end
     else s
 
+  fun recovers (a, s) =
+    case Real.fromString s of
+        SOME r => Real.== (r, a)
+      | NONE => false
+
+  (* The fewest significant digits that recover `a` > 0 (17 always do), written
+     without an exponent. *)
+  fun fmtDigits a =
+    let
+      fun search n =
+        let val s = Real.fmt (StringCvt.SCI (SOME (n - 1))) a
+        in if n >= 17 orelse recovers (a, s) then s else search (n + 1) end
+      (* "d.dddE~ee" *)
+      val (mant, exp) = Substring.splitl (fn c => c <> #"E") (Substring.full (search 1))
+      val digits = String.translate (fn c => if c = #"." then "" else String.str c)
+                                    (Substring.string mant)
+      val point = 1 + Option.valOf (Int.fromString (Substring.string (Substring.triml 1 exp)))
+      val n = size digits
+      fun zeros k = CharVector.tabulate (k, fn _ => #"0")
+    in
+      if point <= 0 then "0." ^ zeros (~ point) ^ digits
+      else if point >= n then digits ^ zeros (point - n)
+      else String.substring (digits, 0, point) ^ "." ^ String.extract (digits, point, NONE)
+    end
+
   fun fmtCoord (x : real) : string =
     if Real.isNan x then "NaN"
     else if not (Real.isFinite x) then (if x < 0.0 then "-Inf" else "Inf")
@@ -47,16 +72,13 @@ struct
         (* Normalize negative zero to a positive sign. *)
         val neg = x < 0.0 andalso Real.!= (x, 0.0)
         val a = Real.abs x
-        (* Find the fewest decimals that round-trips a back to itself. *)
+        (* Find the fewest decimals that round-trips a back to itself; a value
+           that needs more than 15 is laid out from its significant digits. *)
         fun search k =
-          if k >= 15 then Real.fmt (StringCvt.FIX (SOME 15)) a
+          if k > 15 then fmtDigits a
           else
             let val s = Real.fmt (StringCvt.FIX (SOME k)) a
-            in
-              case Real.fromString s of
-                  SOME r => if Real.== (r, a) then s else search (k + 1)
-                | NONE => search (k + 1)
-            end
+            in if recovers (a, s) then s else search (k + 1) end
         val body = trimZeros (search 0)
         (* Guard against a "-0" result after trimming. *)
         val body = if body = "" then "0" else body
@@ -73,8 +95,12 @@ struct
   (* "p1, p2, ..." *)
   fun fmtPosList ps = String.concatWith ", " (List.map fmtPos ps)
 
+  (* A list member: "(...)", or "EMPTY" if it has no parts of its own. *)
+  fun fmtMember _ [] = "EMPTY"
+    | fmtMember fmt xs = "(" ^ fmt xs ^ ")"
+
   (* "(p1, p2, ...)" -- a parenthesized coordinate sequence (a ring/line). *)
-  fun fmtRing ps = "(" ^ fmtPosList ps ^ ")"
+  fun fmtRing ps = fmtMember fmtPosList ps
 
   (* "(r1), (r2), ..." -- a list of rings. *)
   fun fmtRings rings = String.concatWith ", " (List.map fmtRing rings)
@@ -89,12 +115,12 @@ struct
       | Polygon rings => "POLYGON (" ^ fmtRings rings ^ ")"
       | MultiPoint [] => "MULTIPOINT EMPTY"
       | MultiPoint ps =>
-          "MULTIPOINT (" ^ String.concatWith ", " (List.map (fn p => "(" ^ fmtPos p ^ ")") ps) ^ ")"
+          "MULTIPOINT (" ^ String.concatWith ", " (List.map (fmtMember fmtPos) ps) ^ ")"
       | MultiLineString [] => "MULTILINESTRING EMPTY"
       | MultiLineString lines => "MULTILINESTRING (" ^ fmtRings lines ^ ")"
       | MultiPolygon [] => "MULTIPOLYGON EMPTY"
       | MultiPolygon polys =>
-          "MULTIPOLYGON (" ^ String.concatWith ", " (List.map (fn rings => "(" ^ fmtRings rings ^ ")") polys) ^ ")"
+          "MULTIPOLYGON (" ^ String.concatWith ", " (List.map (fmtMember fmtRings) polys) ^ ")"
       | GeometryCollection [] => "GEOMETRYCOLLECTION EMPTY"
       | GeometryCollection gs =>
           "GEOMETRYCOLLECTION (" ^ String.concatWith ", " (List.map serialize gs) ^ ")"
@@ -131,7 +157,10 @@ struct
   fun isDigit c = c >= #"0" andalso c <= #"9"
 
   (* Parse a number: optional sign, digits, optional fraction, optional
-     exponent. Accepts forms like 30, -30, 30.5, .5, 3e2, -3.0E-1. *)
+     exponent. Accepts forms like 30, -30, 30.5, .5, 3e2, -3.0E-1. The number
+     must end at whitespace, a comma, a close paren or the end of the input, so
+     "1.2.3" and "1-2" are not read as two numbers. A value too large for a
+     real is rejected. *)
   fun parseNumber cs =
     let
       val cs = skipWs cs
@@ -173,9 +202,13 @@ struct
               else ([], cs)
           | [] => ([], cs)
       val str = String.implode (sign @ intPart @ fracPart @ expPart)
+      val () =
+        case cs of
+            c :: _ => if isWs c orelse c = #"," orelse c = #")" then () else raise Bad
+          | [] => ()
     in
       case Real.fromString str of
-          SOME r => (r, cs)
+          SOME r => if Real.isFinite r then (r, cs) else raise Bad
         | NONE => raise Bad
     end
 
@@ -221,9 +254,6 @@ struct
       loop [] cs
     end
 
-  (* A comma-separated list of positions (a line / ring body), parenthesized. *)
-  fun parseCoordSeq cs = parseParenList parsePos cs
-
   (* Try to consume the keyword EMPTY (case-insensitive) after whitespace.
      Returns SOME rest if matched. *)
   fun tryEmpty cs =
@@ -239,6 +269,18 @@ struct
     in
       matchKw "EMPTY" cs0
     end
+
+  (* A list member: EMPTY (read as []), or what `item` parses. *)
+  fun orEmpty item cs =
+    case tryEmpty cs of
+        SOME cs' => ([], cs')
+      | NONE => item cs
+
+  (* A comma-separated list of positions (a line / ring body), parenthesized. *)
+  fun parseCoordSeq cs = parseParenList parsePos cs
+
+  (* A parenthesized list of lines / rings, any of which may be EMPTY. *)
+  fun parseCoordSeqs cs = parseParenList (orEmpty parseCoordSeq) cs
 
   (* Read the leading geometry keyword (letters), upper-cased. *)
   fun parseKeyword cs =
@@ -267,7 +309,7 @@ struct
 
   (* Parse a MULTIPOINT body, accepting both notations:
        ((x y), (x y))   and   (x y, x y)
-     Both normalize to a `pos list`. *)
+     Both normalize to a `pos list`. A point may also be EMPTY. *)
   fun parseMultiPoint cs =
     let
       (* an item is either "(x y)" or "x y" *)
@@ -276,7 +318,7 @@ struct
             SOME #"(" => parseParenPos cs
           | _ => parsePos cs
     in
-      parseParenList item cs
+      parseParenList (orEmpty item) cs
     end
 
   (* The empty geometry for a given keyword. *)
@@ -306,15 +348,15 @@ struct
                | "LINESTRING" =>
                    let val (ps, cs) = parseCoordSeq cs in (LineString ps, cs) end
                | "POLYGON" =>
-                   let val (rings, cs) = parseParenList parseCoordSeq cs
+                   let val (rings, cs) = parseCoordSeqs cs
                    in (Polygon rings, cs) end
                | "MULTIPOINT" =>
                    let val (ps, cs) = parseMultiPoint cs in (MultiPoint ps, cs) end
                | "MULTILINESTRING" =>
-                   let val (lines, cs) = parseParenList parseCoordSeq cs
+                   let val (lines, cs) = parseCoordSeqs cs
                    in (MultiLineString lines, cs) end
                | "MULTIPOLYGON" =>
-                   let val (polys, cs) = parseParenList (parseParenList parseCoordSeq) cs
+                   let val (polys, cs) = parseParenList (orEmpty parseCoordSeqs) cs
                    in (MultiPolygon polys, cs) end
                | "GEOMETRYCOLLECTION" =>
                    let val (gs, cs) = parseParenList parseGeometry cs

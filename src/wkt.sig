@@ -42,6 +42,10 @@
 
    These representations round-trip exactly.
 
+   A member of a `POLYGON`, `MULTIPOINT`, `MULTILINESTRING` or `MULTIPOLYGON`
+   may be `EMPTY` too, and is the empty list in the same way:
+   `MULTIPOLYGON (EMPTY, ((...)))` <-> `MultiPolygon [[], [[...]]]`.
+
    Number formatting
    -----------------
    `serialize` formats every coordinate with a deterministic, byte-identical
@@ -50,7 +54,8 @@
      - an integral value prints with no decimal point or fraction
        (`30.0` -> `"30"`);
      - a fractional value prints the shortest decimal that recovers the value,
-       with no trailing zeros and no exponent (`30.5` -> `"30.5"`);
+       with no trailing zeros and no exponent (`30.5` -> `"30.5"`), so
+       reparsing gives back the same `real`;
      - negatives use the ASCII hyphen-minus `-`, never `~`.
 
    This makes `serialize` output byte-identical under MLton and Poly/ML. *)
@@ -62,7 +67,8 @@ sig
 
   (* Parse a WKT string into a geometry. Returns `NONE` for any malformed
      input (unknown geometry type, mismatched parentheses, missing or
-     non-numeric coordinates, trailing junk, etc.). Leading and trailing
+     non-numeric coordinates, coordinates too large for a `real`, trailing
+     junk, etc.). Leading and trailing
      whitespace is ignored, interior whitespace is flexible, and the geometry
      keyword is case-insensitive. *)
   val parse : string -> geometry option

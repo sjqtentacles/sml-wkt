@@ -46,6 +46,34 @@ struct
              | _ => false)
       val () = checkParse "MULTIPOLYGON EMPTY"
                  ("MULTIPOLYGON EMPTY", "MULTIPOLYGON EMPTY")
+
+      val () = Harness.section "EMPTY members"
+      fun both name (src, g, isIt) =
+        ( Harness.check ("parse " ^ name)
+            (case Wkt.parse src of SOME g' => isIt g' | NONE => false)
+        ; checkSerialize ("serialize " ^ name) (g, src) )
+      val () = both "POLYGON (EMPTY)"
+                 ( "POLYGON (EMPTY)", G.Polygon [[]]
+                 , fn G.Polygon [[]] => true | _ => false )
+      val () = both "MULTIPOINT with EMPTY"
+                 ( "MULTIPOINT (EMPTY, (1 2))", G.MultiPoint [[], [1.0, 2.0]]
+                 , fn G.MultiPoint [[], [_, _]] => true | _ => false )
+      val () = both "MULTILINESTRING with EMPTY"
+                 ( "MULTILINESTRING ((0 0, 1 1), EMPTY)"
+                 , G.MultiLineString [[[0.0, 0.0], [1.0, 1.0]], []]
+                 , fn G.MultiLineString [[_, _], []] => true | _ => false )
+      val () = both "MULTIPOLYGON with EMPTY"
+                 ( "MULTIPOLYGON (EMPTY, ((0 0, 1 0, 1 1, 0 0)))"
+                 , G.MultiPolygon [[], [[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]]]]
+                 , fn G.MultiPolygon [[], [[_, _, _, _]]] => true | _ => false )
+      val () = both "MULTIPOLYGON of a polygon with an EMPTY ring"
+                 ( "MULTIPOLYGON ((EMPTY))", G.MultiPolygon [[[]]]
+                 , fn G.MultiPolygon [[[]]] => true | _ => false )
+      val () = checkParse "lowercase, no space"
+                 ("multipoint(empty,1 2)", "MULTIPOINT (EMPTY, (1 2))")
+      val () = checkNone "EMPTY is not a position" "LINESTRING (EMPTY)"
+      val () = checkNone "EMPTY then a letter" "POLYGON (EMPTYX)"
+      val () = checkNone "() is not a member" "POLYGON (())"
     in
       ()
     end
