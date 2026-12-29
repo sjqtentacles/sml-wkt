@@ -39,8 +39,32 @@ struct
       end
     else s
 
-  fun recovers (a, s) =
+  (* Real.fromString, but right on Poly/ML 5.9.2 for arm64 too: that returns
+     half the value of many decimals that round to a power of two, such as
+     2.220446049250313E~16 or 9223372036854775808.0. Text cut to 3 significant
+     digits is not misread and is at most 1% low, which is enough to tell. Where
+     Real.fromString is right this changes nothing. *)
+  fun realFromString s =
     case Real.fromString s of
+      NONE => NONE
+    | SOME r =>
+        if not (Real.== (Real.abs (#man (Real.toManExp r)), 0.5)) then SOME r
+        else
+          let
+            fun cut (_, []) = []
+              | cut (n, c :: cs) =
+                  if c = #"e" orelse c = #"E" then c :: cs
+                  else if not (Char.isDigit c) orelse (n = 0 andalso c = #"0")
+                  then c :: cut (n, cs)
+                  else (if n < 3 then c else #"0") :: cut (n + 1, cs)
+          in
+            case Real.fromString (String.implode (cut (0, String.explode s))) of
+              SOME low => if Real.abs low > 1.5 * Real.abs r then SOME (2.0 * r) else SOME r
+            | NONE => SOME r
+          end
+
+  fun recovers (a, s) =
+    case realFromString s of
         SOME r => Real.== (r, a)
       | NONE => false
 
@@ -207,7 +231,7 @@ struct
             c :: _ => if isWs c orelse c = #"," orelse c = #")" then () else raise Bad
           | [] => ()
     in
-      case Real.fromString str of
+      case realFromString str of
           SOME r => if Real.isFinite r then (r, cs) else raise Bad
         | NONE => raise Bad
     end
