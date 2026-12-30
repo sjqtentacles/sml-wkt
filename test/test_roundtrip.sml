@@ -37,6 +37,17 @@ struct
                  ("LineString (0 0, 1 1)", "LINESTRING (0 0, 1 1)")
       val () = checkParse "lowercase empty"
                  ("point empty", "POINT EMPTY")
+
+      (* Poly/ML 5.9.2 reads these decimals as half their value. *)
+      val () = Harness.section "roundtrip: powers of two"
+      val () = checkSerialize "2^63 and 2^-52"
+                 (G.Point [Math.pow (2.0, 63.0), Math.pow (2.0, ~52.0)],
+                  "POINT (9223372036854775808 0.0000000000000002220446049250313)")
+      val () = Harness.check "reads 2.220446049250313e-16 exactly"
+                 (case Wkt.parse "POINT (2.220446049250313e-16 -9223372036854775808)" of
+                      SOME (G.Point [x, y]) =>
+                        Real.== (x, Math.pow (2.0, ~52.0)) andalso Real.== (y, ~ (Math.pow (2.0, 63.0)))
+                    | _ => false)
     in
       ()
     end

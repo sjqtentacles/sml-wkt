@@ -15,7 +15,7 @@ runtime, and **deterministic**, byte-identically under both
 
 ## Status
 
-- 67 assertions, green on MLton and Poly/ML.
+- 108 assertions, green on MLton and Poly/ML.
 - Basis-library + vendored `sml-geo` only (which itself vendors `sml-json`,
   which vendors `sml-parsec`); deterministic across compilers.
 - Vendors the whole `sml-geo` dependency tree (Layout B) under
@@ -123,6 +123,10 @@ round-trips exactly:
 | `MULTIPOLYGON EMPTY`      | `MultiPolygon []`         |
 | `GEOMETRYCOLLECTION EMPTY`| `GeometryCollection []`   |
 
+A member of a `POLYGON`, `MULTIPOINT`, `MULTILINESTRING` or `MULTIPOLYGON` may
+be `EMPTY` as well: `MULTIPOLYGON (EMPTY, ((0 0, 1 0, 1 1, 0 0)))` is
+`MultiPolygon [[], [[...]]]`.
+
 ### Conventions
 
 - **Parsing tolerance.** Leading/trailing whitespace is ignored, interior
@@ -141,11 +145,12 @@ round-trips exactly:
     with no trailing zeros and no exponent (`30.5` → `30.5`, `3.25` → `3.25`);
   - negatives use the **ASCII** hyphen-minus `-`, never `~`.
 
-  The formatter searches for the fewest fixed decimals (0..15) whose string
-  reparses to the same `real`, so output is exact and identical under MLton and
+  The formatter searches for the fewest decimals whose string reparses to the
+  same `real`, however many that takes, so output is exact and identical under MLton and
   Poly/ML.
 - **Errors.** Any malformed input — unknown geometry type, mismatched or
-  missing parentheses, missing/extra/non-numeric coordinates, trailing junk —
+  missing parentheses, missing/extra/non-numeric coordinates, coordinates too large for a `real`,
+  trailing junk —
   returns `NONE`. The parser never raises on bad input.
 
 ## Build & test
@@ -158,7 +163,7 @@ make example     # build + run examples/demo.sml
 make clean
 ```
 
-Both compilers run the same strict-TDD suite (67 assertions):
+Both compilers run the same strict-TDD suite (108 assertions):
 
 - **per-type parsing** of `POINT`/`LINESTRING`/`POLYGON`/`MULTIPOINT`/
   `MULTILINESTRING`/`MULTIPOLYGON`/`GEOMETRYCOLLECTION` from canonical WKT into
